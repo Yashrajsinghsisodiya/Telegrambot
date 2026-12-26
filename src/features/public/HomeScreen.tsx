@@ -137,27 +137,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          {activity.map((item) => (
-            <div
-              key={item.id}
-              className="flex items-start justify-between gap-3 border-b pb-3 last:border-b-0 last:pb-0"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                  {item.type === 'vote' ? (
-                    <ThumbsUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <MessageSquarePlus className="h-3.5 w-3.5" />
-                  )}
+          {activity.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              No community activity yet. Be the first to submit a request!
+            </p>
+          ) : (
+            activity.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start justify-between gap-3 border-b pb-3 last:border-b-0 last:pb-0"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+                    {item.type === 'vote' ? (
+                      <ThumbsUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <MessageSquarePlus className="h-3.5 w-3.5" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{item.title}</p>
+                    <p className="text-xs text-muted-foreground">{item.actorLabel}</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{item.title}</p>
-                  <p className="text-xs text-muted-foreground">{item.actorLabel}</p>
-                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">{item.timestamp}</span>
               </div>
-              <span className="shrink-0 text-xs text-muted-foreground">{item.timestamp}</span>
-            </div>
-          ))}
+            ))
+          )}
         </CardContent>
       </Card>
 

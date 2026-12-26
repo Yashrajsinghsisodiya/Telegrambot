@@ -166,7 +166,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       </div>
 
       {/* Leaderboard List */}
-      {filteredResults.length === 0 ? (
+      {suggestions.length === 0 ? (
+        <EmptyState
+          icon={Trophy}
+          title="No suggestions yet"
+          description="Be the first to submit a request for this campaign."
+          actionLabel="Submit First Request"
+          onAction={onNavigateForm}
+        />
+      ) : filteredResults.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching suggestions"

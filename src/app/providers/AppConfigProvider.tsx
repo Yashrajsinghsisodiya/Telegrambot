@@ -2,8 +2,6 @@ import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   DEFAULT_APPLICATION_CONFIG,
   INITIAL_CAMPAIGNS,
-  MOCK_ACTIVITY,
-  MOCK_SUGGESTIONS,
 } from '@/config/templates/loaderRequests';
 import type {
   ActivityItem,
@@ -22,7 +20,7 @@ interface AppConfigContextValue {
   activity: ActivityItem[];
   totalSubmissionsCount: number;
   totalParticipantsCount: number;
-  /** Phase 1 local preview submission handler (replaced by API service in Phase 2) */
+  /** Local preview submission handler (replaced by API service in Phase 2) */
   addPreviewSubmission: (campaignId: string, values: FormValues) => SuggestionResult;
 }
 
@@ -34,8 +32,8 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [activeCampaignId, setActiveCampaignId] = useState<string>(
     INITIAL_CAMPAIGNS[0].campaignId
   );
-  const [suggestions, setSuggestions] = useState<SuggestionResult[]>(MOCK_SUGGESTIONS);
-  const [activity, setActivity] = useState<ActivityItem[]>(MOCK_ACTIVITY);
+  const [suggestions, setSuggestions] = useState<SuggestionResult[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
 
   const activeCampaign = useMemo(
     () =>
@@ -49,7 +47,7 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const totalParticipantsCount = useMemo(
-    () => Math.max(1, Math.round(totalSubmissionsCount * 0.78)),
+    () => (totalSubmissionsCount === 0 ? 0 : Math.max(1, Math.round(totalSubmissionsCount * 0.78))),
     [totalSubmissionsCount]
   );
 
