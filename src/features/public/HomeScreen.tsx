@@ -30,7 +30,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const {
     appConfig,
+    campaigns,
     activeCampaign,
+    setActiveCampaignId,
     activity,
     totalSubmissionsCount,
     totalParticipantsCount,
@@ -63,6 +65,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <p className="leading-relaxed">{appConfig.welcomeMessage}</p>
         </div>
       </div>
+
+      {/* Multi-Campaign Switcher */}
+      {campaigns.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {campaigns.map((cmp) => {
+            const active = cmp.campaignId === activeCampaign.campaignId;
+            return (
+              <button
+                key={cmp.campaignId}
+                type="button"
+                onClick={() => setActiveCampaignId(cmp.campaignId)}
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'bg-card text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {cmp.badgeText || cmp.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Active Campaign Card */}
       <Card className="overflow-hidden border-primary/20">

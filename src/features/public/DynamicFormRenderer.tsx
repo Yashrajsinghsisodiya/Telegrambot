@@ -26,7 +26,7 @@ import type { CampaignConfig, FormFieldSchema, FormValues } from '@/types';
 interface DynamicFormRendererProps {
   campaign: CampaignConfig;
   onBack: () => void;
-  onSubmit: (values: FormValues) => void;
+  onSubmit: (values: FormValues) => Promise<void>;
 }
 
 function getInitialValues(schema: FormFieldSchema[]): FormValues {
@@ -106,14 +106,18 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   const { setBackButton, setMainButton, isTelegram } = useTelegram();
   const [values, setValues] = useState<FormValues>(() => getInitialValues(campaign.formSchema));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     setValues(getInitialValues(campaign.formSchema));
     setErrors({});
+    setSubmitError(null);
   }, [campaign]);
 
   const updateValue = (name: string, nextValue: FormValues[string]) => {
     setValues((prev) => ({ ...prev, [name]: nextValue }));
+    if (submitError) setSubmitError(null);
     if (errors[name]) {
       setErrors((prev) => {
         const copy = { ...prev };
@@ -123,7 +127,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     }
   };
 
-  const handleSubmit = useCallback(() => {
+  const handleSubmit = useCallback(async () => {
     const nextErrors: Record<string, string> = {};
     for (const field of campaign.formSchema) {
       const error = validateField(field, values[field.name]);
@@ -136,8 +140,19 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       return;
     }
 
-    telegramBridge.hapticFeedback('success');
-    onSubmit(values);
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onSubmit(values);
+      telegramBridge.hapticFeedback('success');
+    } catch (err) {
+      telegramBridge.hapticFeedback('error');
+      setSubmitError(
+        err instanceof Error ? err.message : 'Failed to submit. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }, [campaign.formSchema, values, onSubmit]);
 
   useEffect(() => {
@@ -218,7 +233,8 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
                   {(field.type === 'text' ||
                     field.type === 'email' ||
                     field.type === 'url' ||
-                    field.type === 'number') && (
+                    field.type === 'number' ||
+                    field.type === 'date') && (
                     <Input
                       id={field.id}
                       type={field.type}
@@ -332,10 +348,16 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
               );
             })}
 
+            {submitError && (
+              <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+                {submitError}
+              </div>
+            )}
+
             {!isTelegram && (
-              <Button type="submit" size="lg" className="w-full gap-2">
+              <Button type="submit" size="lg" className="w-full gap-2" disabled={isSubmitting}>
                 <Send className="h-4 w-4" />
-                {campaign.submitButtonText || 'Submit'}
+                {isSubmitting ? 'Submitting...' : campaign.submitButtonText || 'Submit'}
               </Button>
             )}
           </form>

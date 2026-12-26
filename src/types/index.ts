@@ -11,6 +11,7 @@ export type FormFieldType =
   | 'url'
   | 'checkbox'
   | 'radio'
+  | 'date'
   | 'category';
 
 export interface FieldValidation {
@@ -38,9 +39,7 @@ export interface FormFieldSchema {
   options?: FieldOption[];
   validation?: FieldValidation;
   defaultValue?: string | number | boolean | string[];
-  /** Marks the primary field used for suggestion aggregation & duplicate matching */
   isPrimarySuggestionField?: boolean;
-  /** Marks the category field for results filtering */
   isCategoryField?: boolean;
 }
 
@@ -57,6 +56,8 @@ export interface VotingConfig {
   allowMultiple: boolean;
   anonymous: boolean;
   publicResults: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
 }
 
 export interface SubmissionLimits {
@@ -86,10 +87,21 @@ export interface CampaignConfig {
 export interface ApplicationBranding {
   logoText: string;
   logoUrl?: string;
+  icon?: string;
   primaryColor: string;
   secondaryColor: string;
+  backgroundColor?: string;
   theme: ThemeMode;
   footerText: string;
+}
+
+export interface ApplicationInterfaceConfig {
+  submitButtonLabel: string;
+  resultsButtonLabel: string;
+  emptyLeaderboardTitle: string;
+  emptyLeaderboardDescription: string;
+  showStatsSection: boolean;
+  showActivitySection: boolean;
 }
 
 export interface ApplicationConfig {
@@ -100,6 +112,7 @@ export interface ApplicationConfig {
   defaultLanguage: string;
   activeTemplateId: string;
   branding: ApplicationBranding;
+  interfaceConfig?: ApplicationInterfaceConfig;
   resultsSettings: {
     showCounts: boolean;
     showPercentages: boolean;
@@ -116,6 +129,7 @@ export interface SuggestionResult {
   suggestionId: string;
   campaignId: string;
   suggestionName: string;
+  normalizedName?: string;
   category?: string;
   totalRequests: number;
   totalVotes: number;
@@ -126,6 +140,54 @@ export interface SuggestionResult {
   createdAt: string;
   lastSubmittedAt: string;
   submittedBy?: string;
+  userHasVoted?: boolean;
+}
+
+export interface SubmissionRecord {
+  submissionId: string;
+  campaignId: string;
+  suggestionId: string;
+  telegramUserId: string;
+  telegramUsername?: string;
+  suggestionName: string;
+  normalizedValue: string;
+  category?: string;
+  submissionData: FormValues;
+  status: SuggestionStatus;
+  createdAt: string;
+}
+
+export interface VoteRecord {
+  voteId: string;
+  campaignId: string;
+  suggestionId: string;
+  telegramUserId: string;
+  createdAt: string;
+}
+
+export type UserAccountStatus = 'active' | 'blocked';
+
+export interface UserRecord {
+  telegramUserId: string;
+  username?: string;
+  firstName: string;
+  lastName?: string;
+  totalSubmissions: number;
+  totalVotes: number;
+  status: UserAccountStatus;
+  customSubmissionLimit?: number | null;
+  registeredAt: string;
+  lastActiveAt: string;
+}
+
+export type AdminRole = 'owner' | 'admin' | 'moderator';
+
+export interface AdminUser {
+  adminId: string;
+  telegramUserId: string;
+  role: AdminRole;
+  permissions: string[];
+  status: 'active' | 'disabled';
 }
 
 export interface ActivityItem {
@@ -134,6 +196,55 @@ export interface ActivityItem {
   title: string;
   actorLabel: string;
   timestamp: string;
+}
+
+export interface AuditLogEntry {
+  logId: string;
+  actorId: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ChannelConfig {
+  botUsername: string;
+  miniAppUrl: string;
+  channelId: string;
+  announcementTemplate: string;
+  resultsTemplate: string;
+  autoPostSubmissions: boolean;
+  lastPublishedMessageId?: number | null;
+}
+
+export interface AnalyticsSummary {
+  totalUsers: number;
+  totalSubmissions: number;
+  totalCampaigns: number;
+  activeCampaigns: number;
+  pendingSubmissions: number;
+  approvedSuggestions: number;
+  rejectedSuggestions: number;
+  totalVotes: number;
+  approvalRate: number;
+  rejectionRate: number;
+  dailyParticipation: { date: string; submissions: number; votes: number }[];
+  campaignBreakdown: {
+    campaignId: string;
+    title: string;
+    submissions: number;
+    votes: number;
+  }[];
+}
+
+export interface TemplateDefinition {
+  templateId: string;
+  name: string;
+  description: string;
+  category: string;
+  campaign: Omit<CampaignConfig, 'campaignId' | 'applicationId' | 'createdAt'>;
 }
 
 export interface TelegramUserContext {

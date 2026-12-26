@@ -20,6 +20,7 @@ interface TelegramContextValue {
   isPreviewMode: boolean;
   platform: string;
   colorScheme: 'light' | 'dark';
+  initDataRaw: string;
   user: TelegramUserContext;
   mobileFramePreview: boolean;
   setMobileFramePreview: (enabled: boolean) => void;
@@ -151,6 +152,7 @@ export const TelegramProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isPreviewMode: !env.isTelegram,
         platform: env.platform,
         colorScheme,
+        initDataRaw: env.initDataRaw,
         user: env.user,
         mobileFramePreview,
         setMobileFramePreview,

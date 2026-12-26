@@ -1,10 +1,14 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_APPLICATION_CONFIG,
   INITIAL_CAMPAIGNS,
 } from '@/config/templates/loaderRequests';
+import { apiClient, ApiError } from '@/services/api/ApiClient';
+import type { LeaderboardQuery } from '@/services/api/apiTypes';
+import { useTelegram } from '@/app/providers/TelegramProvider';
 import type {
   ActivityItem,
+  AdminRole,
   ApplicationConfig,
   CampaignConfig,
   FormValues,
@@ -20,122 +24,156 @@ interface AppConfigContextValue {
   activity: ActivityItem[];
   totalSubmissionsCount: number;
   totalParticipantsCount: number;
-  /** Local preview submission handler (replaced by API service in Phase 2) */
-  addPreviewSubmission: (campaignId: string, values: FormValues) => SuggestionResult;
+  totalItems: number;
+  totalPages: number;
+  isLoading: boolean;
+  error: string | null;
+  isAdmin: boolean;
+  adminRole: AdminRole | null;
+  isAuthenticated: boolean;
+  refreshLeaderboard: (overrideQuery?: Partial<LeaderboardQuery>) => Promise<void>;
+  refreshAll: () => Promise<void>;
+  submitSuggestion: (campaignId: string, values: FormValues) => Promise<SuggestionResult>;
+  toggleVote: (campaignId: string, suggestion: SuggestionResult) => Promise<void>;
 }
 
 const AppConfigContext = createContext<AppConfigContextValue | null>(null);
 
 export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [appConfig] = useState<ApplicationConfig>(DEFAULT_APPLICATION_CONFIG);
-  const [campaigns] = useState<CampaignConfig[]>(INITIAL_CAMPAIGNS);
+  const { isTelegram, initDataRaw, user } = useTelegram();
+
+  const [appConfig, setAppConfig] = useState<ApplicationConfig>(DEFAULT_APPLICATION_CONFIG);
+  const [campaigns, setCampaigns] = useState<CampaignConfig[]>(INITIAL_CAMPAIGNS);
   const [activeCampaignId, setActiveCampaignId] = useState<string>(
     INITIAL_CAMPAIGNS[0].campaignId
   );
+
   const [suggestions, setSuggestions] = useState<SuggestionResult[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [totalSubmissionsCount, setTotalSubmissionsCount] = useState(0);
+  const [totalParticipantsCount, setTotalParticipantsCount] = useState(0);
+  const [totalItems, setTotalItems] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   const activeCampaign = useMemo(
-    () =>
-      campaigns.find((c) => c.campaignId === activeCampaignId) ?? campaigns[0],
+    () => campaigns.find((c) => c.campaignId === activeCampaignId) ?? campaigns[0],
     [campaigns, activeCampaignId]
   );
 
-  const totalSubmissionsCount = useMemo(
-    () => suggestions.reduce((sum, item) => sum + item.totalRequests, 0),
-    [suggestions]
-  );
-
-  const totalParticipantsCount = useMemo(
-    () => (totalSubmissionsCount === 0 ? 0 : Math.max(1, Math.round(totalSubmissionsCount * 0.78))),
-    [totalSubmissionsCount]
-  );
-
-  const addPreviewSubmission = (campaignId: string, values: FormValues): SuggestionResult => {
-    const campaign = campaigns.find((c) => c.campaignId === campaignId) ?? activeCampaign;
-    const primaryField =
-      campaign.formSchema.find((f) => f.isPrimarySuggestionField) ?? campaign.formSchema[0];
-    const categoryField = campaign.formSchema.find((f) => f.isCategoryField);
-
-    const rawName = String(values[primaryField?.name ?? ''] ?? 'Untitled Request').trim();
-    const category = categoryField ? String(values[categoryField.name] ?? '') || undefined : undefined;
-    const normalized = rawName.toLowerCase();
-
-    let updatedTarget: SuggestionResult | undefined;
-
-    setSuggestions((prev) => {
-      const existingIndex = prev.findIndex(
-        (s) => s.campaignId === campaignId && s.suggestionName.toLowerCase() === normalized
+  const authenticate = useCallback(async () => {
+    try {
+      const session = await apiClient.authenticateTelegram(
+        isTelegram ? { initData: initDataRaw } : { devUser: user }
       );
+      setIsAuthenticated(true);
+      setIsAdmin(session.isAdmin);
+      setAdminRole(session.adminRole);
+    } catch {
+      setIsAuthenticated(false);
+      setIsAdmin(false);
+      setAdminRole(null);
+    }
+  }, [isTelegram, initDataRaw, user]);
 
-      let nextList: SuggestionResult[];
-      if (existingIndex >= 0 && campaign.duplicateRule === 'merge') {
-        nextList = prev.map((item, idx) => {
-          if (idx !== existingIndex) return item;
-          const updated: SuggestionResult = {
-            ...item,
-            totalRequests: item.totalRequests + 1,
-            lastSubmittedAt: new Date().toISOString(),
-          };
-          updatedTarget = updated;
-          return updated;
+  const refreshLeaderboard = useCallback(
+    async (overrideQuery?: Partial<LeaderboardQuery>) => {
+      if (!activeCampaign) return;
+      try {
+        const res = await apiClient.getLeaderboard({
+          campaignId: activeCampaign.campaignId,
+          ...overrideQuery,
         });
+        setSuggestions(res.items);
+        setActivity(res.activity);
+        setTotalSubmissionsCount(res.totalSubmissions);
+        setTotalParticipantsCount(res.uniqueParticipants);
+        setTotalItems(res.totalItems);
+        setTotalPages(res.totalPages);
+        setError(null);
+      } catch (err) {
+        setError(
+          err instanceof ApiError ? err.message : 'Unable to load community results'
+        );
+      }
+    },
+    [activeCampaign]
+  );
+
+  const refreshAll = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      await authenticate();
+      const [cfg, cmps] = await Promise.all([
+        apiClient.getAppConfig(),
+        apiClient.getCampaigns(),
+      ]);
+      setAppConfig(cfg);
+      if (cmps.length > 0) {
+        setCampaigns(cmps);
+        if (!cmps.some((c) => c.campaignId === activeCampaignId)) {
+          setActiveCampaignId(cmps[0].campaignId);
+        }
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : 'Failed to connect to backend API'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [authenticate, activeCampaignId]);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
+
+  // Configurable periodic polling for live results
+  useEffect(() => {
+    const intervalSec = appConfig.resultsSettings.refreshIntervalSeconds;
+    if (!intervalSec || intervalSec <= 0) return;
+    const timer = setInterval(() => {
+      void refreshLeaderboard();
+    }, intervalSec * 1000);
+    return () => clearInterval(timer);
+  }, [appConfig.resultsSettings.refreshIntervalSeconds, refreshLeaderboard]);
+
+  const submitSuggestion = useCallback(
+    async (campaignId: string, values: FormValues): Promise<SuggestionResult> => {
+      if (!isAuthenticated) {
+        await authenticate();
+      }
+      const res = await apiClient.submitSuggestion(campaignId, values);
+      await refreshLeaderboard();
+      return res.suggestion;
+    },
+    [isAuthenticated, authenticate, refreshLeaderboard]
+  );
+
+  const toggleVote = useCallback(
+    async (campaignId: string, suggestion: SuggestionResult) => {
+      if (!isAuthenticated) {
+        await authenticate();
+      }
+      if (suggestion.userHasVoted) {
+        await apiClient.removeVote(campaignId, suggestion.suggestionId);
       } else {
-        const newSuggestion: SuggestionResult = {
-          suggestionId: `sug_${Date.now()}`,
-          campaignId,
-          suggestionName: rawName,
-          category,
-          totalRequests: 1,
-          totalVotes: 0,
-          percentage: 0,
-          rank: prev.length + 1,
-          status: campaign.moderationMode === 'auto_approve' ? 'approved' : 'pending',
-          createdAt: new Date().toISOString(),
-          lastSubmittedAt: new Date().toISOString(),
-        };
-        updatedTarget = newSuggestion;
-        nextList = [...prev, newSuggestion];
+        await apiClient.castVote(campaignId, suggestion.suggestionId);
       }
-
-      const grandTotal = nextList.reduce((acc, s) => acc + s.totalRequests, 0);
-      return nextList
-        .sort((a, b) => b.totalRequests - a.totalRequests)
-        .map((item, index) => ({
-          ...item,
-          rank: index + 1,
-          percentage:
-            grandTotal > 0 ? Number(((item.totalRequests / grandTotal) * 100).toFixed(1)) : 0,
-        }));
-    });
-
-    setActivity((prev) => [
-      {
-        id: `act_${Date.now()}`,
-        type: 'submission',
-        title: `Requested "${rawName}"`,
-        actorLabel: 'You (Preview)',
-        timestamp: 'Just now',
-      },
-      ...prev.slice(0, 7),
-    ]);
-
-    return (
-      updatedTarget ?? {
-        suggestionId: `sug_${Date.now()}`,
-        campaignId,
-        suggestionName: rawName,
-        category,
-        totalRequests: 1,
-        totalVotes: 0,
-        percentage: 0,
-        rank: 1,
-        status: 'approved',
-        createdAt: new Date().toISOString(),
-        lastSubmittedAt: new Date().toISOString(),
-      }
-    );
-  };
+      await refreshLeaderboard();
+    },
+    [isAuthenticated, authenticate, refreshLeaderboard]
+  );
 
   return (
     <AppConfigContext.Provider
@@ -148,7 +186,17 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         activity,
         totalSubmissionsCount,
         totalParticipantsCount,
-        addPreviewSubmission,
+        totalItems,
+        totalPages,
+        isLoading,
+        error,
+        isAdmin,
+        adminRole,
+        isAuthenticated,
+        refreshLeaderboard,
+        refreshAll,
+        submitSuggestion,
+        toggleVote,
       }}
     >
       {children}

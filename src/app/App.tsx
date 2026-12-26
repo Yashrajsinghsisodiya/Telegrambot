@@ -1,25 +1,26 @@
 import React, { useState } from 'react';
-import { BarChart3, Home, MessageSquarePlus } from 'lucide-react';
+import { BarChart3, Home, MessageSquarePlus, Shield } from 'lucide-react';
 import { AppConfigProvider, useAppConfig } from '@/app/providers/AppConfigProvider';
 import { TelegramProvider, useTelegram } from '@/app/providers/TelegramProvider';
 import { PreviewToolbar } from '@/components/common/PreviewToolbar';
+import { AdminDashboard } from '@/features/admin/AdminDashboard';
 import { DynamicFormRenderer } from '@/features/public/DynamicFormRenderer';
 import { HomeScreen } from '@/features/public/HomeScreen';
 import { SubmissionSuccess } from '@/features/public/SubmissionSuccess';
 import { LeaderboardView } from '@/features/results/LeaderboardView';
 import type { FormValues, SuggestionResult } from '@/types';
 
-type ActiveRoute = 'home' | 'submit' | 'success' | 'results';
+type ActiveRoute = 'home' | 'submit' | 'success' | 'results' | 'admin';
 
 const MainShell: React.FC = () => {
   const { mobileFramePreview, isPreviewMode } = useTelegram();
-  const { activeCampaign, addPreviewSubmission } = useAppConfig();
+  const { activeCampaign, submitSuggestion, isAdmin } = useAppConfig();
 
   const [route, setRoute] = useState<ActiveRoute>('home');
   const [lastSubmitted, setLastSubmitted] = useState<SuggestionResult | null>(null);
 
-  const handleFormSubmit = (values: FormValues) => {
-    const result = addPreviewSubmission(activeCampaign.campaignId, values);
+  const handleFormSubmit = async (values: FormValues) => {
+    const result = await submitSuggestion(activeCampaign.campaignId, values);
     setLastSubmitted(result);
     setRoute('success');
   };
@@ -27,7 +28,7 @@ const MainShell: React.FC = () => {
   const containerClass =
     isPreviewMode && mobileFramePreview
       ? 'mx-auto my-4 w-full max-w-[430px] min-h-[calc(100vh-5rem)] rounded-3xl border bg-background shadow-xl overflow-hidden flex flex-col'
-      : 'mx-auto w-full max-w-2xl min-h-screen flex flex-col';
+      : 'mx-auto w-full max-w-3xl min-h-screen flex flex-col';
 
   return (
     <div className="min-h-screen bg-muted/30 text-foreground">
@@ -64,11 +65,13 @@ const MainShell: React.FC = () => {
               onNavigateForm={() => setRoute('submit')}
             />
           )}
+
+          {route === 'admin' && isAdmin && <AdminDashboard />}
         </main>
 
         {/* Bottom Mobile Navigation */}
         <nav className="sticky bottom-0 z-30 border-t bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
-          <div className="grid grid-cols-3 px-2 py-1.5">
+          <div className={`grid ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'} px-2 py-1.5`}>
             <button
               type="button"
               onClick={() => setRoute('home')}
@@ -107,6 +110,21 @@ const MainShell: React.FC = () => {
               <BarChart3 className="h-4 w-4" />
               Results
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setRoute('admin')}
+                className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+                  route === 'admin'
+                    ? 'text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Shield className="h-4 w-4" />
+                Admin
+              </button>
+            )}
           </div>
         </nav>
       </div>

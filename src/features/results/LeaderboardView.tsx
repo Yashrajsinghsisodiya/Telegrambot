@@ -2,15 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   MessageSquarePlus,
+  RefreshCw,
   Search,
   Sparkles,
+  ThumbsUp,
   Trophy,
 } from 'lucide-react';
 import { useAppConfig } from '@/app/providers/AppConfigProvider';
-import { useTelegram } from '@/app/providers/TelegramProvider';
+import { useTelegram, telegramBridge } from '@/app/providers/TelegramProvider';
 import { EmptyState } from '@/components/common/EmptyState';
+import { SkeletonCard } from '@/components/common/LoadingSkeleton';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import type { SuggestionResult } from '@/types';
 
 interface LeaderboardViewProps {
   onBack: () => void;
@@ -44,55 +50,81 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onBack,
   onNavigateForm,
 }) => {
-  const { suggestions, activeCampaign, appConfig } = useAppConfig();
+  const {
+    suggestions,
+    activeCampaign,
+    appConfig,
+    totalItems,
+    totalPages,
+    isLoading,
+    error,
+    refreshLeaderboard,
+    toggleVote,
+  } = useAppConfig();
   const { setBackButton, isTelegram } = useTelegram();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<'popular' | 'newest'>(
+  const [sortBy, setSortBy] = useState<'popular' | 'newest' | 'votes'>(
     appConfig.resultsSettings.defaultSort
   );
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [votingId, setVotingId] = useState<string | null>(null);
+  const [voteError, setVoteError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     setBackButton(true, onBack);
     return () => setBackButton(false);
   }, [setBackButton, onBack]);
 
+  useEffect(() => {
+    void refreshLeaderboard({
+      search: searchQuery || undefined,
+      category: selectedCategory,
+      sort: sortBy,
+      page,
+      limit: 10,
+    });
+  }, [searchQuery, selectedCategory, sortBy, page, refreshLeaderboard]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
+    const catField = activeCampaign.formSchema.find((f) => f.isCategoryField);
+    for (const opt of catField?.options ?? []) {
+      set.add(opt.value);
+    }
     for (const s of suggestions) {
       if (s.category) set.add(s.category);
     }
     return Array.from(set);
-  }, [suggestions]);
+  }, [activeCampaign.formSchema, suggestions]);
 
-  const filteredResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    await refreshLeaderboard({
+      search: searchQuery || undefined,
+      category: selectedCategory,
+      sort: sortBy,
+      page,
+      limit: 10,
+    });
+    setIsRefreshing(false);
+  };
 
-    return suggestions
-      .filter((item) => item.campaignId === activeCampaign.campaignId)
-      .filter((item) => {
-        if (activeCampaign.visibility === 'approved_only') {
-          return item.status === 'approved';
-        }
-        return item.status !== 'rejected';
-      })
-      .filter((item) => {
-        if (selectedCategory !== 'all' && item.category !== selectedCategory) {
-          return false;
-        }
-        if (q && !item.suggestionName.toLowerCase().includes(q)) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'newest') {
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        }
-        return b.totalRequests - a.totalRequests;
-      });
-  }, [suggestions, activeCampaign, searchQuery, selectedCategory, sortBy]);
+  const handleVote = async (item: SuggestionResult) => {
+    setVotingId(item.suggestionId);
+    setVoteError(null);
+    try {
+      await toggleVote(activeCampaign.campaignId, item);
+      telegramBridge.hapticFeedback('light');
+    } catch (err) {
+      telegramBridge.hapticFeedback('error');
+      setVoteError(err instanceof Error ? err.message : 'Unable to record vote');
+    } finally {
+      setVotingId(null);
+    }
+  };
 
   return (
     <div className="space-y-4 pb-6">
@@ -117,13 +149,26 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             Community Results
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Live leaderboard for {activeCampaign.title}
+            {activeCampaign.title} · Auto-refresh every{' '}
+            {appConfig.resultsSettings.refreshIntervalSeconds}s
           </p>
         </div>
-        <Button size="sm" onClick={onNavigateForm} className="shrink-0 gap-1.5">
-          <MessageSquarePlus className="h-3.5 w-3.5" />
-          Request
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-9 w-9"
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            title="Refresh results"
+          >
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </Button>
+          <Button size="sm" onClick={onNavigateForm} className="shrink-0 gap-1.5">
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            Request
+          </Button>
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -133,23 +178,39 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <Input
             placeholder="Search suggestions..."
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setSearchQuery(e.target.value);
+            }}
             className="pl-9"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <Select value={sortBy} onValueChange={(v) => setSortBy(v as 'popular' | 'newest')}>
+          <Select
+            value={sortBy}
+            onValueChange={(v) => {
+              setPage(1);
+              setSortBy(v as 'popular' | 'newest' | 'votes');
+            }}
+          >
             <SelectTrigger className="h-9 text-xs">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="popular">Most Popular</SelectItem>
+              <SelectItem value="popular">Most Requested</SelectItem>
+              <SelectItem value="votes">Most Voted</SelectItem>
               <SelectItem value="newest">Newest First</SelectItem>
             </SelectContent>
           </Select>
 
-          <Select value={selectedCategory} onValueChange={setSelectedCategory}>
+          <Select
+            value={selectedCategory}
+            onValueChange={(v) => {
+              setPage(1);
+              setSelectedCategory(v);
+            }}
+          >
             <SelectTrigger className="h-9 text-xs">
               <SelectValue placeholder="All Categories" />
             </SelectTrigger>
@@ -165,16 +226,40 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </div>
 
+      {voteError && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs font-medium text-destructive">
+          {voteError}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <Button variant="outline" size="sm" onClick={handleManualRefresh}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Leaderboard List */}
-      {suggestions.length === 0 ? (
+      {isLoading && suggestions.length === 0 ? (
+        <div className="space-y-3">
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      ) : suggestions.length === 0 && !searchQuery && selectedCategory === 'all' ? (
         <EmptyState
           icon={Trophy}
-          title="No suggestions yet"
-          description="Be the first to submit a request for this campaign."
+          title={appConfig.interfaceConfig?.emptyLeaderboardTitle || 'No suggestions yet'}
+          description={
+            appConfig.interfaceConfig?.emptyLeaderboardDescription ||
+            'Be the first to submit a request for this campaign.'
+          }
           actionLabel="Submit First Request"
           onAction={onNavigateForm}
         />
-      ) : filteredResults.length === 0 ? (
+      ) : suggestions.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching suggestions"
@@ -183,19 +268,18 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           onAction={() => {
             setSearchQuery('');
             setSelectedCategory('all');
+            setPage(1);
           }}
         />
       ) : (
         <div className="space-y-3">
-          {filteredResults.map((item) => {
+          {suggestions.map((item) => {
             const isTop3 = item.rank <= 3;
             return (
               <Card
                 key={item.suggestionId}
                 className={
-                  item.isFeatured
-                    ? 'border-primary/40 bg-primary/[0.03]'
-                    : undefined
+                  item.isFeatured ? 'border-primary/40 bg-primary/[0.03]' : undefined
                 }
               >
                 <CardContent className="p-4">
@@ -240,6 +324,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                               {formatShortDate(item.createdAt)}
                             </span>
                           )}
+                          {item.submittedBy && (
+                            <span className="text-[11px]">by {item.submittedBy}</span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -257,8 +344,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Progress & Request Count */}
-                  <div className="mt-3.5 space-y-1.5">
+                  {/* Progress, Request Count & Voting */}
+                  <div className="mt-3.5 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-foreground">
                         {item.totalRequests}{' '}
@@ -273,14 +360,63 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                       <div
                         className="h-full rounded-full bg-primary transition-all duration-500"
-                        style={{ width: `${Math.min(100, Math.max(3, item.percentage))}%` }}
+                        style={{
+                          width: `${Math.min(100, Math.max(3, item.percentage))}%`,
+                        }}
                       />
                     </div>
+
+                    {activeCampaign.votingConfig.enabled && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-xs text-muted-foreground">
+                          {activeCampaign.votingConfig.publicResults
+                            ? `${item.totalVotes} ${item.totalVotes === 1 ? 'vote' : 'votes'}`
+                            : 'Votes hidden'}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={item.userHasVoted ? 'default' : 'outline'}
+                          className="h-8 gap-1.5 text-xs"
+                          disabled={votingId === item.suggestionId}
+                          onClick={() => handleVote(item)}
+                        >
+                          <ThumbsUp className="h-3.5 w-3.5" />
+                          {item.userHasVoted ? 'Voted' : 'Vote'}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
             );
           })}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+              <span>
+                Page {page} of {totalPages} ({totalItems} total)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
